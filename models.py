@@ -1,6 +1,7 @@
 import csv
 from functools import cached_property
 import io
+from itertools import islice
 import json
 import os
 import re
@@ -12,6 +13,24 @@ _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_DEPTH = 200
 MAX_COPY_CHARS = 2 * 1024 * 1024
+MAX_PREVIEW_CHARS = 256 * 1024
+
+
+class SearchBudget:
+    """Caps how many matches JsonNode.filter collects; `hit` is set once a match is left out."""
+
+    __slots__ = ("left", "hit")
+
+    def __init__(self, limit):
+        self.left = limit
+        self.hit = False
+
+    def take(self):
+        if self.left <= 0:
+            self.hit = True
+            return False
+        self.left -= 1
+        return True
 
 
 def _reject_nonstandard_constant(value):
@@ -182,7 +201,10 @@ class JsonNode:
         if isinstance(self.value, _CsvRow):
             return _format_burp_request(self.value)
         if self.is_container:
-            return json.dumps(self.value, indent=2, ensure_ascii=False, allow_nan=False)
+            try:
+                return json.dumps(self.value, indent=2, ensure_ascii=False, allow_nan=False)
+            except RecursionError:
+                raise ValueError("value is nested too deeply to format") from None
         return self._leaf_text
 
     @property
@@ -198,12 +220,46 @@ class JsonNode:
         disp = _sanitize_display(self._leaf_text)
         return disp if len(disp) <= 500 else disp[:500] + "…"
 
-    def children(self):
+    @property
+    def child_count(self):
+        return len(self.value) if self.is_container else 0
+
+    def iter_children(self, start=0, stop=None):
+        """Child nodes from index `start` up to `stop`, created lazily."""
         if isinstance(self.value, dict):
-            return [JsonNode(str(k), v) for k, v in self.value.items()]
+            return (JsonNode(str(k), v) for k, v in islice(self.value.items(), start, stop))
         if isinstance(self.value, list):
-            return [JsonNode(f"[{i}]", v) for i, v in enumerate(self.value)]
-        return []
+            end = len(self.value) if stop is None else min(stop, len(self.value))
+            return (JsonNode(f"[{i}]", self.value[i]) for i in range(start, end))
+        return iter(())
+
+    def children(self):
+        return list(self.iter_children())
+
+    def bounded_text(self, limit):
+        """raw_text cut to `limit` characters, as (text, truncated).
+
+        Containers are serialized incrementally and serialization stops just past `limit`,
+        so previewing the root of a 50 MB document costs about `limit` characters of work
+        instead of a full json.dumps. Raises ValueError if the value can't be formatted.
+        """
+        if self.is_container and not isinstance(self.value, _CsvRow):
+            encoder = json.JSONEncoder(indent=2, ensure_ascii=False, allow_nan=False)
+            parts, size = [], 0
+            try:
+                for chunk in encoder.iterencode(self.value):
+                    parts.append(chunk)
+                    size += len(chunk)
+                    if size > limit:
+                        break
+            except RecursionError:
+                raise ValueError("value is nested too deeply to format") from None
+            text = "".join(parts)
+        else:
+            text = self.raw_text
+        if len(text) > limit:
+            return text[:limit], True
+        return text, False
 
     def matches_key(self, q):
         return bool(q) and q in self.key.lower()
@@ -211,18 +267,26 @@ class JsonNode:
     def matches_value(self, q):
         return not q or q in self._leaf_text.lower()
 
-    def filter(self, q, depth=0):
-        if depth > MAX_DEPTH:
+    def filter(self, q, depth=0, budget=None):
+        """Matching subtree as (node, matched_children), or None.
+
+        With a SearchBudget, stops collecting once the budget's match count is used up.
+        """
+        if depth > MAX_DEPTH or (budget is not None and budget.hit):
             return None
         if not q or self.matches_key(q):
-            return (self, None)
+            return (self, None) if budget is None or budget.take() else None
         if not self.is_container:
-            return (self, None) if self.matches_value(q) else None
+            if self.matches_value(q) and (budget is None or budget.take()):
+                return (self, None)
+            return None
         matched = []
-        for child in self.children():
-            res = child.filter(q, depth + 1)
+        for child in self.iter_children():
+            res = child.filter(q, depth + 1, budget)
             if res is not None:
                 matched.append(res)
+            if budget is not None and budget.hit:
+                break
         return (self, matched) if matched else None
 
 
