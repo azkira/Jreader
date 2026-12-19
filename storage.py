@@ -64,16 +64,14 @@ class SqliteStore:
 
         with closing(self._connect()) as conn:
             with conn:
-                existing = conn.execute(
-                    "SELECT id FROM pasted_json WHERE content_hash = ? AND is_jsonl = ? LIMIT 1",
-                    (content_hash, int(is_jsonl)),
-                ).fetchone()
-                if existing:
-                    conn.execute(
-                        "UPDATE pasted_json SET label = ?, created_at = ? WHERE id = ?",
-                        (label, now, existing["id"]),
-                    )
-                    return existing["id"]
+                # Only an entry with the same label and content counts as a duplicate, so
+                # saving identical content under a new label never renames an existing entry.
+                # The old row is replaced rather than updated: listing and pruning go by id,
+                # so the re-save has to get a new id to become the newest entry.
+                conn.execute(
+                    "DELETE FROM pasted_json WHERE content_hash = ? AND is_jsonl = ? AND label = ?",
+                    (content_hash, int(is_jsonl), label),
+                )
 
                 cur = conn.execute(
                     """

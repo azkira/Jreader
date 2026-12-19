@@ -342,6 +342,10 @@ class JsonViewer(tk.Tk):
             except DocumentLoadError as e:
                 self.after(0, lambda err=e: self._on_load_error(gen, err))
                 return
+            except Exception as e:  # noqa: BLE001 - report it rather than leave "Loading…" up forever
+                err = DocumentLoadError(f"{os.path.basename(path)}\n\n{type(e).__name__}: {e}")
+                self.after(0, lambda err=err: self._on_load_error(gen, err))
+                return
             self.after(0, lambda d=doc: self._on_load_success(gen, d))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -358,10 +362,12 @@ class JsonViewer(tk.Tk):
         messagebox.showerror(err.title, str(err))
 
     def load_data(self, data, label="<memory>"):
-        self._load_gen += 1
         self._apply_document(JsonDocument(data, label))
 
     def _apply_document(self, doc):
+        # Any document shown (pasted, opened from Saved, or a finished load) makes a
+        # file load still running in the background stale, so it can't replace this one.
+        self._load_gen += 1
         self.doc = doc
         self.title(f"Jreader — {doc.name if doc.path else '<memory>'}")
         self.query.set("")
