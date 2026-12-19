@@ -47,6 +47,11 @@ class SqliteStore:
                     "CREATE INDEX IF NOT EXISTS idx_pasted_json_hash ON pasted_json(content_hash)"
                 )
 
+    def next_label(self, prefix="pasted", ext=".json"):
+        with closing(self._connect()) as conn:
+            row = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM pasted_json").fetchone()
+            return f"{prefix}_{row['next_id']}{ext}"
+
     def save(self, label, content, is_jsonl=False):
         raw_bytes = content.encode("utf-8")
         size_bytes = len(raw_bytes)
@@ -114,3 +119,10 @@ class SqliteStore:
         with closing(self._connect()) as conn:
             with conn:
                 conn.execute("DELETE FROM pasted_json WHERE id = ?", (item_id,))
+
+    def purge(self):
+        with closing(self._connect()) as conn:
+            with conn:
+                conn.execute("DELETE FROM pasted_json")
+                conn.execute("DELETE FROM sqlite_sequence WHERE name = 'pasted_json'")
+            conn.execute("VACUUM")

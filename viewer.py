@@ -10,14 +10,15 @@ from .storage import SqliteStore
 
 _PLACEHOLDER_TAG = "__lazy__"
 _MAX_EXPAND_NODES = 10_000
+_PREFERRED_PREVIEW_KEYS = ("code", "content", "body", "message", "text")
 
 
 class JsonViewer(tk.Tk):
     def __init__(self, path=None):
         super().__init__()
         self.title("Jreader")
-        self.geometry("1080x680")
-        self.minsize(760, 460)
+        self.geometry("1080x720")
+        self.minsize(760, 480)
         self.doc = JsonDocument()
         self.store = SqliteStore()
         self._nodes = {}
@@ -55,10 +56,12 @@ class JsonViewer(tk.Tk):
         self.bind("<Control-v>", self._maybe_open_paste)
 
     def _build_tree_tab(self):
-        wrap = ttk.Frame(self.tabs)
-        self.tabs.add(wrap, text="Tree Viewer")
+        pane = ttk.PanedWindow(self.tabs, orient="vertical")
+        self.tabs.add(pane, text="Tree Viewer")
+
+        wrap = ttk.Frame(pane)
         self.tree = ttk.Treeview(wrap, columns=("value", "type"), show="tree headings", selectmode="browse")
-        for col, text, width in (("#0", "Key", 280), ("value", "Value", 620), ("type", "Type", 90)):
+        for col, text, width in (("#0", "Key", 260), ("value", "Value", 640), ("type", "Type", 90)):
             self.tree.heading(col, text=text)
             self.tree.column(col, width=width, anchor="w")
 
@@ -75,7 +78,30 @@ class JsonViewer(tk.Tk):
             self.tree.tag_configure(tag, foreground=color)
 
         self.tree.bind("<<TreeviewOpen>>", self._on_expand)
+        self.tree.bind("<<TreeviewSelect>>", self._on_select)
         self.tree.bind("<Control-c>", self._copy_selected)
+
+        reader = ttk.Frame(pane, padding=(8, 6))
+        header = ttk.Frame(reader)
+        header.pack(fill="x", pady=(0, 4))
+        self.preview_label = ttk.Label(header, text="Readable View — select any item above", anchor="w")
+        self.preview_label.pack(side="left")
+        ttk.Button(header, text="Copy value only", command=self._copy_value_only).pack(side="right")
+
+        text_wrap = ttk.Frame(reader)
+        text_wrap.pack(fill="both", expand=True)
+        self.preview_text = tk.Text(text_wrap, wrap="none", font=("Consolas", 10), state="disabled", padx=8, pady=6)
+        pysb = ttk.Scrollbar(text_wrap, orient="vertical", command=self.preview_text.yview)
+        pxsb = ttk.Scrollbar(text_wrap, orient="horizontal", command=self.preview_text.xview)
+        self.preview_text.configure(yscrollcommand=pysb.set, xscrollcommand=pxsb.set)
+        self.preview_text.grid(row=0, column=0, sticky="nsew")
+        pysb.grid(row=0, column=1, sticky="ns")
+        pxsb.grid(row=1, column=0, sticky="ew")
+        text_wrap.rowconfigure(0, weight=1)
+        text_wrap.columnconfigure(0, weight=1)
+
+        pane.add(wrap, weight=2)
+        pane.add(reader, weight=3)
 
     def _build_diff_tab(self):
         tab = ttk.Frame(self.tabs, padding=8)
@@ -133,6 +159,7 @@ class JsonViewer(tk.Tk):
         ttk.Button(controls, text="Open selected", command=self._open_saved).pack(side="left")
         ttk.Button(controls, text="Compare with current", command=self._diff_with_saved).pack(side="left", padx=(6, 0))
         ttk.Button(controls, text="Delete selected", command=self._delete_saved).pack(side="left", padx=(6, 0))
+        ttk.Button(controls, text="Purge all data", command=self._purge_saved).pack(side="left", padx=(14, 0))
         ttk.Button(controls, text="Refresh", command=self._refresh_saved).pack(side="left", padx=(6, 0))
         ttk.Label(controls, text=f"DB: {self.store.db_path}").pack(side="right")
 
@@ -159,6 +186,29 @@ class JsonViewer(tk.Tk):
         wrap.columnconfigure(0, weight=1)
         self.saved_tree.bind("<Double-1>", lambda _e: self._open_saved())
 
+    def _set_preview(self, label, text):
+        self.preview_label.config(text=label)
+        self.preview_text.config(state="normal")
+        self.preview_text.delete("1.0", "end")
+        self.preview_text.insert("1.0", text)
+        self.preview_text.config(state="disabled")
+
+    def _on_select(self, _event=None):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        node = self._nodes.get(sel[0])
+        if not node:
+            return
+        try:
+            text = node.raw_text
+        except ValueError as e:
+            text = f"<cannot format value: {e}>"
+        if len(text) > MAX_COPY_CHARS:
+            text = text[:MAX_COPY_CHARS] + "\n… (preview truncated)"
+        title = f"Readable View — {_sanitize_display(node.key)} ({node.kind})"
+        self._set_preview(title, text)
+
     def _maybe_open_paste(self, event):
         if isinstance(event.widget, (ttk.Entry, tk.Entry, tk.Text)):
             return
@@ -174,7 +224,8 @@ class JsonViewer(tk.Tk):
         top = ttk.Frame(win, padding=(8, 8, 8, 4))
         top.pack(fill="x")
         ttk.Label(top, text="Label:").pack(side="left")
-        label_var = tk.StringVar(value="pasted.json")
+        default_label = self.store.next_label() if on_submit is None else "compare.json"
+        label_var = tk.StringVar(value=default_label)
         ttk.Entry(top, textvariable=label_var, width=32).pack(side="left", padx=(6, 12))
         jsonl_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(top, text="JSONL (one object per line)", variable=jsonl_var).pack(side="left")
@@ -194,7 +245,7 @@ class JsonViewer(tk.Tk):
             if not raw.strip():
                 messagebox.showwarning("Empty input", "Paste JSON content first.", parent=win)
                 return
-            label = label_var.get().strip() or "pasted.json"
+            label = label_var.get().strip() or default_label
             is_jsonl = jsonl_var.get()
             try:
                 doc = JsonDocument.from_text(raw, label=label, is_jsonl=is_jsonl)
@@ -264,6 +315,7 @@ class JsonViewer(tk.Tk):
     def render(self):
         self.tree.delete(*self.tree.get_children())
         self._nodes.clear()
+        self._set_preview("Readable View — select any item above", "")
         if not self.doc.is_loaded:
             return
 
@@ -291,10 +343,24 @@ class JsonViewer(tk.Tk):
                 root_id, "end", text=f'no match for "{_sanitize_display(self.query.get())}"', values=("", "info")
             )
 
+        self._auto_select_readable(root_id)
+
         filt = f"  ·  filter: '{_sanitize_display(self.query.get())}'" if q else ""
         self.status.config(
             text=f"{self.doc.name if self.doc.path else ''}  ·  {self.doc.size_label}  ·  {inserted:,} visible rows{filt}"
         )
+
+    def _auto_select_readable(self, root_id):
+        best_id = None
+        for child_id in self.tree.get_children(root_id):
+            node = self._nodes.get(child_id)
+            if node and isinstance(node.value, str) and node.key in _PREFERRED_PREVIEW_KEYS:
+                best_id = child_id
+                break
+        target = best_id or root_id
+        self.tree.selection_set(target)
+        self.tree.focus(target)
+        self._on_select()
 
     def _run_diff(self, other_doc):
         if not self.doc.is_loaded:
@@ -389,6 +455,24 @@ class JsonViewer(tk.Tk):
             return
         self.store.delete(item_id)
         self._refresh_saved()
+
+    def _purge_saved(self):
+        items = self.store.list_items(limit=1)
+        if not items:
+            messagebox.showinfo("Nothing to purge", "The SQLite database is already empty.")
+            return
+        if not messagebox.askyesno(
+            "Confirm purge",
+            "Permanently delete ALL saved JSON entries from the SQLite database?\n\nThis cannot be undone.",
+        ):
+            return
+        try:
+            self.store.purge()
+        except sqlite3.Error as e:
+            messagebox.showerror("Purge failed", str(e))
+            return
+        self._refresh_saved()
+        self.status.config(text="SQLite database purged")
 
     def _insert_lazy(self, parent, node):
         key_text = _sanitize_display(node.key)
@@ -490,6 +574,29 @@ class JsonViewer(tk.Tk):
         preview = _sanitize_display(value)[:80]
         self.status.config(text=f"Copied: {_sanitize_display(node.key)}: {preview}")
         return "break"
+
+    def _copy_value_only(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        node = self._nodes.get(sel[0])
+        if not node:
+            return
+        try:
+            value = node.raw_text
+        except ValueError as e:
+            messagebox.showerror("Copy failed", str(e))
+            return
+        if len(value) > MAX_COPY_CHARS:
+            self.status.config(text=f"Copy blocked: value exceeds {MAX_COPY_CHARS // (1024 * 1024)} MB limit")
+            return
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(value)
+        except tk.TclError:
+            self.status.config(text="Clipboard unavailable")
+            return
+        self.status.config(text=f"Copied raw value of {_sanitize_display(node.key)}")
 
     def _copy_diff_selected(self, _event=None):
         sel = self.diff_tree.selection()
