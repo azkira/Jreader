@@ -1,0 +1,9 @@
+# Jreader — requirements.txt
+#
+# This project uses ONLY the Python standard library:
+#   functools, json, os, re, sys, threading, tkinter
+#
+# No third-party PyPI packages are required.
+# Minimum recommended Python runtime:
+#   Python 3.13.18 (source-only security release)
+#   or Python 3.14.10+ / 3.15.2+ (binary installers available for Windows)
