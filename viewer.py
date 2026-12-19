@@ -112,37 +112,59 @@ class JsonViewer(tk.Tk):
         pane.add(reader, weight=3)
 
     def _build_diff_tab(self):
-        tab = ttk.Frame(self.tabs, padding=8)
+        tab = ttk.Frame(self.tabs, padding=(8, 6))
         self.tabs.add(tab, text="Compare / Diff")
 
-        saved_frame = ttk.LabelFrame(tab, text="1. Compare Saved Data (SQLite)", padding=(8, 6))
-        saved_frame.pack(fill="x", pady=(0, 6))
-        ttk.Label(saved_frame, text="Left:").pack(side="left")
-        self.diff_saved_a = tk.StringVar()
-        self.diff_saved_a_cb = ttk.Combobox(saved_frame, textvariable=self.diff_saved_a, state="readonly", width=34)
-        self.diff_saved_a_cb.pack(side="left", padx=(6, 12))
-        ttk.Label(saved_frame, text="Right:").pack(side="left")
-        self.diff_saved_b = tk.StringVar()
-        self.diff_saved_b_cb = ttk.Combobox(saved_frame, textvariable=self.diff_saved_b, state="readonly", width=34)
-        self.diff_saved_b_cb.pack(side="left", padx=(6, 12))
-        ttk.Button(saved_frame, text="Compare Saved", command=self._diff_saved_pair).pack(side="left")
+        top = ttk.Frame(tab)
+        top.pack(fill="x", pady=(0, 6))
 
-        txt_frame = ttk.LabelFrame(tab, text="2. Compare Between .txt Files", padding=(8, 6))
-        txt_frame.pack(fill="x", pady=(0, 6))
+        self.diff_mode = tk.StringVar(value="saved")
+        ttk.Radiobutton(
+            top, text="Saved (SQLite)", variable=self.diff_mode, value="saved", command=self._toggle_diff_mode
+        ).pack(side="left")
+        ttk.Radiobutton(
+            top, text=".txt Files", variable=self.diff_mode, value="txt", command=self._toggle_diff_mode
+        ).pack(side="left", padx=(8, 12))
+
+        self._diff_saved_row = ttk.Frame(top)
+        ttk.Label(self._diff_saved_row, text="A:").pack(side="left")
+        self.diff_saved_a = tk.StringVar()
+        self.diff_saved_a_cb = ttk.Combobox(
+            self._diff_saved_row, textvariable=self.diff_saved_a, state="readonly", width=28
+        )
+        self.diff_saved_a_cb.pack(side="left", padx=(4, 8))
+        ttk.Label(self._diff_saved_row, text="B:").pack(side="left")
+        self.diff_saved_b = tk.StringVar()
+        self.diff_saved_b_cb = ttk.Combobox(
+            self._diff_saved_row, textvariable=self.diff_saved_b, state="readonly", width=28
+        )
+        self.diff_saved_b_cb.pack(side="left", padx=(4, 8))
+        ttk.Button(self._diff_saved_row, text="Compare", command=self._diff_saved_pair).pack(side="left")
+        self._diff_saved_row.pack(side="left")
+
+        self._diff_txt_row = ttk.Frame(top)
         self.diff_txt_a = tk.StringVar()
         self.diff_txt_b = tk.StringVar()
-        ttk.Label(txt_frame, text="File A:").pack(side="left")
-        ttk.Entry(txt_frame, textvariable=self.diff_txt_a, width=32, state="readonly").pack(side="left", padx=(6, 4))
-        ttk.Button(txt_frame, text="Browse…", command=lambda: self._pick_txt(self.diff_txt_a)).pack(side="left", padx=(0, 12))
-        ttk.Label(txt_frame, text="File B:").pack(side="left")
-        ttk.Entry(txt_frame, textvariable=self.diff_txt_b, width=32, state="readonly").pack(side="left", padx=(6, 4))
-        ttk.Button(txt_frame, text="Browse…", command=lambda: self._pick_txt(self.diff_txt_b)).pack(side="left", padx=(0, 12))
-        ttk.Button(txt_frame, text="Compare .txt", command=self._diff_txt_pair).pack(side="left")
+        ttk.Label(self._diff_txt_row, text="A:").pack(side="left")
+        ttk.Entry(self._diff_txt_row, textvariable=self.diff_txt_a, width=26, state="readonly").pack(
+            side="left", padx=(4, 3)
+        )
+        ttk.Button(self._diff_txt_row, text="…", width=3, command=lambda: self._pick_txt(self.diff_txt_a)).pack(
+            side="left", padx=(0, 8)
+        )
+        ttk.Label(self._diff_txt_row, text="B:").pack(side="left")
+        ttk.Entry(self._diff_txt_row, textvariable=self.diff_txt_b, width=26, state="readonly").pack(
+            side="left", padx=(4, 3)
+        )
+        ttk.Button(self._diff_txt_row, text="…", width=3, command=lambda: self._pick_txt(self.diff_txt_b)).pack(
+            side="left", padx=(0, 8)
+        )
+        ttk.Button(self._diff_txt_row, text="Compare", command=self._diff_txt_pair).pack(side="left")
 
         self.diff_summary = ttk.Label(
             tab, text="Choose two saved items or two .txt files to compare.", anchor="w"
         )
-        self.diff_summary.pack(fill="x", pady=(0, 6))
+        self.diff_summary.pack(fill="x", pady=(0, 4))
 
         wrap = ttk.Frame(tab)
         wrap.pack(fill="both", expand=True)
@@ -176,6 +198,14 @@ class JsonViewer(tk.Tk):
             self.diff_tree.tag_configure(tag, foreground=color)
 
         self.diff_tree.bind("<Control-c>", self._copy_diff_selected)
+
+    def _toggle_diff_mode(self):
+        if self.diff_mode.get() == "saved":
+            self._diff_txt_row.pack_forget()
+            self._diff_saved_row.pack(side="left")
+        else:
+            self._diff_saved_row.pack_forget()
+            self._diff_txt_row.pack(side="left")
 
     def _build_saved_tab(self):
         tab = ttk.Frame(self.tabs, padding=8)
