@@ -50,8 +50,8 @@ class JsonViewer(tk.Tk):
         entry.bind("<Return>", lambda _e: self.render())
         ttk.Button(bar, text="Clear", command=self._clear_search).pack(side="left", padx=(6, 0))
 
-        self.status = ttk.Label(self, text="No file loaded", anchor="w", padding=(8, 4), relief="sunken")
-        self.status.pack(side="bottom", fill="x")
+        self.status = ttk.Label(self, text="No file loaded", anchor="w", padding=(12, 6), relief="sunken")
+        self.status.pack(side="bottom", fill="x", padx=12, pady=(0, 8))
 
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(0, 8))
@@ -94,7 +94,7 @@ class JsonViewer(tk.Tk):
         header.pack(fill="x", pady=(0, 4))
         self.preview_label = ttk.Label(header, text="Readable View — select any item above", anchor="w")
         self.preview_label.pack(side="left")
-        ttk.Button(header, text="Copy value only", command=self._copy_value_only).pack(side="right")
+        ttk.Button(header, text="Copy value", command=self._copy_value_only).pack(side="right")
 
         text_wrap = ttk.Frame(reader)
         text_wrap.pack(fill="both", expand=True)

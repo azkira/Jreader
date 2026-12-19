@@ -30,7 +30,7 @@ Three tabs:
 - **Expand all / Collapse all** — toggle every branch
 - **Search** — filter by key or value; Enter applies, **Clear** resets
 - **Ctrl+C** — copy the selected node (`key: value`) to the clipboard
-- **Readable View** — a pane below the tree shows the selected node pretty-printed (preferring `code`/`content`/`body`/`message`/`text` keys); **Copy value only** copies its value without the key
+- **Readable View** — a pane below the tree shows the selected node pretty-printed (preferring `code`/`content`/`body`/`message`/`text` keys); **Copy value** copies its value without the key
 
 **Diff** — two comparison modes:
 - **Compare Saved Data** — pick any two saved documents from the dropdowns (Left/Right) and compare them node by node
