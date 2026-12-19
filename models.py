@@ -4,7 +4,7 @@ import os
 import re
 
 _UNSET = object()
-_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_DEPTH = 200
@@ -105,9 +105,65 @@ class JsonNode:
 
 
 class JsonDocument:
-    def __init__(self, data=_UNSET, path=None):
+    def __init__(self, data=_UNSET, path=None, size_bytes=None, is_file=False):
         self.data = data
         self.path = path
+        self.size_bytes = size_bytes
+        self.is_file = is_file
+
+    @classmethod
+    def from_text(cls, text, label="<pasted>", is_jsonl=False, max_bytes=MAX_FILE_BYTES, is_file=False):
+        raw_bytes = text.encode("utf-8")
+        byte_len = len(raw_bytes)
+        if byte_len > max_bytes:
+            limit_mb = max_bytes / (1024 * 1024)
+            raise DocumentLoadError(
+                f"{label}\n\nPayload exceeds the {limit_mb:.0f} MB safety limit.",
+                title="Payload too large",
+            )
+        try:
+            if is_jsonl:
+                data = []
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    try:
+                        data.append(
+                            json.loads(stripped, parse_constant=_reject_nonstandard_constant)
+                        )
+                    except json.JSONDecodeError as e:
+                        raise DocumentLoadError(
+                            f"{label}\n\nLine {lineno}, column {e.colno}: {e.msg}",
+                            title="Invalid JSON",
+                            lineno=lineno,
+                            colno=e.colno,
+                        ) from None
+                    except ValueError as e:
+                        raise DocumentLoadError(
+                            f"{label}\n\nLine {lineno}: {e}",
+                            title="Invalid JSON",
+                            lineno=lineno,
+                        ) from None
+            else:
+                data = json.loads(text, parse_constant=_reject_nonstandard_constant)
+        except DocumentLoadError:
+            raise
+        except RecursionError:
+            raise DocumentLoadError(
+                f"{label}\n\nJSON nesting exceeds Python's recursion limit.",
+                title="Invalid JSON",
+            ) from None
+        except json.JSONDecodeError as e:
+            raise DocumentLoadError(
+                f"{label}\n\nLine {e.lineno}, column {e.colno}: {e.msg}",
+                title="Invalid JSON",
+                lineno=e.lineno,
+                colno=e.colno,
+            ) from None
+        except ValueError as e:
+            raise DocumentLoadError(f"{label}\n\n{e}", title="Invalid JSON") from None
+        return cls(data, label, size_bytes=byte_len, is_file=is_file)
 
     @classmethod
     def from_file(cls, path, max_bytes=MAX_FILE_BYTES):
@@ -121,50 +177,18 @@ class JsonDocument:
                     title="File too large",
                 )
             with open(path, "r", encoding="utf-8-sig") as f:
-                if path.lower().endswith(".jsonl"):
-                    data = []
-                    for lineno, line in enumerate(f, 1):
-                        stripped = line.strip()
-                        if not stripped:
-                            continue
-                        try:
-                            data.append(
-                                json.loads(stripped, parse_constant=_reject_nonstandard_constant)
-                            )
-                        except json.JSONDecodeError as e:
-                            raise DocumentLoadError(
-                                f"{name}\n\nLine {lineno}, column {e.colno}: {e.msg}",
-                                title="Invalid JSON",
-                                lineno=lineno,
-                                colno=e.colno,
-                            ) from None
-                        except ValueError as e:
-                            raise DocumentLoadError(
-                                f"{name}\n\nLine {lineno}: {e}",
-                                title="Invalid JSON",
-                                lineno=lineno,
-                            ) from None
-                else:
-                    data = json.load(f, parse_constant=_reject_nonstandard_constant)
+                text = f.read()
         except DocumentLoadError:
             raise
-        except RecursionError:
-            raise DocumentLoadError(
-                f"{name}\n\nJSON nesting exceeds Python's recursion limit.",
-                title="Invalid JSON",
-            ) from None
-        except json.JSONDecodeError as e:
-            raise DocumentLoadError(
-                f"{name}\n\nLine {e.lineno}, column {e.colno}: {e.msg}",
-                title="Invalid JSON",
-                lineno=e.lineno,
-                colno=e.colno,
-            ) from None
-        except ValueError as e:
-            raise DocumentLoadError(f"{name}\n\n{e}", title="Invalid JSON") from None
         except (UnicodeDecodeError, OSError) as e:
             raise DocumentLoadError(f"{name}\n\n{e}", title="Cannot open file") from None
-        return cls(data, path)
+        return cls.from_text(
+            text,
+            label=path,
+            is_jsonl=path.lower().endswith(".jsonl"),
+            max_bytes=max_bytes,
+            is_file=True,
+        )
 
     @property
     def is_loaded(self):
@@ -172,14 +196,15 @@ class JsonDocument:
 
     @property
     def name(self):
-        return os.path.basename(self.path or "root")
+        if self.is_file and self.path:
+            return os.path.basename(self.path.replace("/", os.path.sep))
+        return self.path or "root"
 
     @property
     def size_label(self):
-        try:
-            return f"{os.path.getsize(self.path) / 1024:,.1f} KB"
-        except (OSError, TypeError):
-            return "in-memory"
+        if self.size_bytes is not None:
+            return f"{self.size_bytes / 1024:,.1f} KB"
+        return "in-memory"
 
     @property
     def root_node(self):

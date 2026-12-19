@@ -1,14 +1,14 @@
 # Jreader
 
-A JSON viewer built with tkinter. It reads a file from disk, renders the tree in a window, and lets you search, expand, and collapse nodes. Standard library only — no PyPI packages.
+A JSON viewer built with tkinter: open files, paste JSON, diff two documents, and save documents to SQLite for later comparison. Standard library only — no PyPI packages.
 
 ## Requirements
 
-Python 3.13+ on Windows (uses tkinter, which ships with the standard installer).
+Python 3.13+ (uses tkinter, which ships with the standard installer).
 
 ## Usage
 
-Open the GUI (no file loads until you pick one):
+Open the GUI:
 
 ```
 python -m Jreader
@@ -20,22 +20,24 @@ Or open a file directly:
 python -m Jreader data.json
 ```
 
-You can also import it:
-
-```python
-from Jreader import JsonDocument, JsonViewer
-
-doc = JsonDocument.from_file("data.json")
-viewer = JsonViewer("data.json").mainloop()
-```
-
 ### In the window
 
-- **Open JSON…** — pick a file to load
+Three tabs:
+
+**Tree** — the loaded document as a tree.
+- **Open JSON…** — load a file from disk
+- **Paste JSON** (or `Ctrl+V`) — paste JSON or JSONL text; optionally check **Save to SQLite** to keep it
 - **Expand all / Collapse all** — toggle every branch
 - **Search** — filter by key or value; Enter applies, **Clear** resets
-- Click a triangle or double-click a row to expand/collapse a node
-- Large files are parsed lazily, so big documents don't block the window
+- **Ctrl+C** — copy the selected node (`key: value`) to the clipboard
+
+**Diff** — compare two documents node by node.
+- **Paste JSON…** — use a pasted document as the left side
+- **Selected saved item** — use a saved document from the Saved tab as the left side
+- **Ctrl+C** — copy the selected diff row
+
+**Saved** — documents saved to the SQLite database.
+- **Open selected / Compare with current / Delete selected / Refresh**
 
 ## Layout
 
@@ -45,6 +47,6 @@ Jreader/
   __main__.py    entry point (python -m Jreader [file])
   models.py      parsing and the node tree
   viewer.py      the tkinter window
-  diff.py        (empty, placeholder)
-  storage.py     (empty, placeholder)
+  diff.py        node-level diff between two documents
+  storage.py     SQLite persistence
 ```
