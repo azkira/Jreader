@@ -39,6 +39,8 @@ Three tabs:
 **Saved** — documents saved to the SQLite database.
 - **Open selected / Compare with current / Delete selected / Refresh**
 
+Saved documents are stored in `~/.jreader/history.db` (table `pasted_json`): up to 200 items, 5 MB each.
+
 ## Layout
 
 ```
