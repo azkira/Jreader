@@ -39,10 +39,10 @@ class JsonViewer(tk.Tk):
     def _build_ui(self):
         bar = ttk.Frame(self, padding=(12, 8))
         bar.pack(fill="x")
-        ttk.Button(bar, text="Open JSON…", command=self.open_file).pack(side="left")
-        ttk.Button(bar, text="Paste JSON", command=self.open_paste_dialog).pack(side="left", padx=(6, 0))
-        ttk.Button(bar, text="Expand all", command=lambda: self._set_open(True)).pack(side="left", padx=(6, 0))
-        ttk.Button(bar, text="Collapse all", command=lambda: self._set_open(False)).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="Open…", command=self.open_file).pack(side="left")
+        ttk.Button(bar, text="Paste", command=self.open_paste_dialog).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="Expand", command=lambda: self._set_open(True)).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="Collapse", command=lambda: self._set_open(False)).pack(side="left", padx=(6, 0))
         ttk.Label(bar, text="Search").pack(side="left", padx=(14, 4))
         self.query = tk.StringVar()
         entry = ttk.Entry(bar, textvariable=self.query, width=28)
@@ -292,8 +292,11 @@ class JsonViewer(tk.Tk):
 
     def open_file(self):
         path = filedialog.askopenfilename(
-            title="Open JSON file",
-            filetypes=[("JSON files", "*.json *.jsonl *.geojson"), ("All files", "*.*")],
+            title="Open JSON / CSV file",
+            filetypes=[
+                ("JSON & SAVER_LOGGER CSV", "*.json *.jsonl *.geojson *.csv *.txt"),
+                ("All files", "*.*"),
+            ],
         )
         if path:
             self.load(path)
