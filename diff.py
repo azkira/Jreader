@@ -1,3 +1,4 @@
+import difflib
 import json
 import re
 
@@ -88,4 +89,49 @@ def diff_json(left, right, max_diffs=DEFAULT_MAX_DIFFS):
             diffs.append(("changed", path, _fmt_val(a), _fmt_val(b)))
 
     _walk(left, right, "$", 0)
+    return diffs, truncated
+
+
+def diff_text_lines(left_text, right_text, left_name="File A", right_name="File B", max_diffs=DEFAULT_MAX_DIFFS):
+    left_lines = left_text.splitlines()
+    right_lines = right_text.splitlines()
+    matcher = difflib.SequenceMatcher(None, left_lines, right_lines)
+    diffs = []
+    truncated = False
+
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if len(diffs) >= max_diffs:
+            truncated = True
+            break
+
+        if tag == "replace":
+            span = max(i2 - i1, j2 - j1)
+            for offset in range(span):
+                if len(diffs) >= max_diffs:
+                    truncated = True
+                    break
+                has_l = (i1 + offset) < i2
+                has_r = (j1 + offset) < j2
+                if has_l and has_r:
+                    loc = f"L{i1 + offset + 1} → L{j1 + offset + 1}"
+                    diffs.append(("changed", loc, _fmt_val(left_lines[i1 + offset]), _fmt_val(right_lines[j1 + offset])))
+                elif has_l:
+                    diffs.append(("removed", f"{left_name}:L{i1 + offset + 1}", _fmt_val(left_lines[i1 + offset]), ""))
+                else:
+                    diffs.append(("added", f"{right_name}:L{j1 + offset + 1}", "", _fmt_val(right_lines[j1 + offset])))
+        elif tag == "delete":
+            for i in range(i1, i2):
+                if len(diffs) >= max_diffs:
+                    truncated = True
+                    break
+                diffs.append(("removed", f"{left_name}:L{i + 1}", _fmt_val(left_lines[i]), ""))
+        elif tag == "insert":
+            for j in range(j1, j2):
+                if len(diffs) >= max_diffs:
+                    truncated = True
+                    break
+                diffs.append(("added", f"{right_name}:L{j + 1}", "", _fmt_val(right_lines[j])))
+
     return diffs, truncated

@@ -4,8 +4,15 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .diff import DEFAULT_MAX_DIFFS, diff_json
-from .models import DocumentLoadError, JsonDocument, JsonNode, MAX_COPY_CHARS, _sanitize_display
+from .diff import DEFAULT_MAX_DIFFS, diff_json, diff_text_lines
+from .models import (
+    DocumentLoadError,
+    JsonDocument,
+    JsonNode,
+    MAX_COPY_CHARS,
+    MAX_FILE_BYTES,
+    _sanitize_display,
+)
 from .storage import SqliteStore
 
 _PLACEHOLDER_TAG = "__lazy__"
@@ -22,6 +29,7 @@ class JsonViewer(tk.Tk):
         self.doc = JsonDocument()
         self.store = SqliteStore()
         self._nodes = {}
+        self._saved_map = {}
         self._load_gen = 0
         self._build_ui()
         self._refresh_saved()
@@ -107,14 +115,33 @@ class JsonViewer(tk.Tk):
         tab = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(tab, text="Compare / Diff")
 
-        controls = ttk.Frame(tab)
-        controls.pack(fill="x", pady=(0, 6))
-        ttk.Label(controls, text="Compare current document against:").pack(side="left")
-        ttk.Button(controls, text="Open file…", command=self._diff_with_file).pack(side="left", padx=(8, 0))
-        ttk.Button(controls, text="Paste JSON…", command=self._diff_with_paste).pack(side="left", padx=(6, 0))
-        ttk.Button(controls, text="Selected saved item", command=self._diff_with_saved).pack(side="left", padx=(6, 0))
+        saved_frame = ttk.LabelFrame(tab, text="1. Compare Saved Data (SQLite)", padding=(8, 6))
+        saved_frame.pack(fill="x", pady=(0, 6))
+        ttk.Label(saved_frame, text="Left:").pack(side="left")
+        self.diff_saved_a = tk.StringVar()
+        self.diff_saved_a_cb = ttk.Combobox(saved_frame, textvariable=self.diff_saved_a, state="readonly", width=34)
+        self.diff_saved_a_cb.pack(side="left", padx=(6, 12))
+        ttk.Label(saved_frame, text="Right:").pack(side="left")
+        self.diff_saved_b = tk.StringVar()
+        self.diff_saved_b_cb = ttk.Combobox(saved_frame, textvariable=self.diff_saved_b, state="readonly", width=34)
+        self.diff_saved_b_cb.pack(side="left", padx=(6, 12))
+        ttk.Button(saved_frame, text="Compare Saved", command=self._diff_saved_pair).pack(side="left")
 
-        self.diff_summary = ttk.Label(tab, text="Load a document, then choose a target to compare.", anchor="w")
+        txt_frame = ttk.LabelFrame(tab, text="2. Compare Between .txt Files", padding=(8, 6))
+        txt_frame.pack(fill="x", pady=(0, 6))
+        self.diff_txt_a = tk.StringVar()
+        self.diff_txt_b = tk.StringVar()
+        ttk.Label(txt_frame, text="File A:").pack(side="left")
+        ttk.Entry(txt_frame, textvariable=self.diff_txt_a, width=32, state="readonly").pack(side="left", padx=(6, 4))
+        ttk.Button(txt_frame, text="Browse…", command=lambda: self._pick_txt(self.diff_txt_a)).pack(side="left", padx=(0, 12))
+        ttk.Label(txt_frame, text="File B:").pack(side="left")
+        ttk.Entry(txt_frame, textvariable=self.diff_txt_b, width=32, state="readonly").pack(side="left", padx=(6, 4))
+        ttk.Button(txt_frame, text="Browse…", command=lambda: self._pick_txt(self.diff_txt_b)).pack(side="left", padx=(0, 12))
+        ttk.Button(txt_frame, text="Compare .txt", command=self._diff_txt_pair).pack(side="left")
+
+        self.diff_summary = ttk.Label(
+            tab, text="Choose two saved items or two .txt files to compare.", anchor="w"
+        )
         self.diff_summary.pack(fill="x", pady=(0, 6))
 
         wrap = ttk.Frame(tab)
@@ -124,9 +151,9 @@ class JsonViewer(tk.Tk):
         )
         for col, text, width in (
             ("status", "Change", 110),
-            ("path", "Path", 310),
-            ("old", "Current", 300),
-            ("new", "Compared", 300),
+            ("path", "Path / Line", 260),
+            ("old", "Left (A)", 320),
+            ("new", "Right (B)", 320),
         ):
             self.diff_tree.heading(col, text=text)
             self.diff_tree.column(col, width=width, anchor="w")
@@ -157,7 +184,6 @@ class JsonViewer(tk.Tk):
         controls = ttk.Frame(tab)
         controls.pack(fill="x", pady=(0, 6))
         ttk.Button(controls, text="Open selected", command=self._open_saved).pack(side="left")
-        ttk.Button(controls, text="Compare with current", command=self._diff_with_saved).pack(side="left", padx=(6, 0))
         ttk.Button(controls, text="Delete selected", command=self._delete_saved).pack(side="left", padx=(6, 0))
         ttk.Button(controls, text="Purge all data", command=self._purge_saved).pack(side="left", padx=(14, 0))
         ttk.Button(controls, text="Refresh", command=self._refresh_saved).pack(side="left", padx=(6, 0))
@@ -214,7 +240,7 @@ class JsonViewer(tk.Tk):
             return
         self.open_paste_dialog()
 
-    def open_paste_dialog(self, on_submit=None, title="Paste JSON"):
+    def open_paste_dialog(self, title="Paste JSON"):
         win = tk.Toplevel(self)
         win.title(title)
         win.geometry("680x480")
@@ -224,14 +250,13 @@ class JsonViewer(tk.Tk):
         top = ttk.Frame(win, padding=(8, 8, 8, 4))
         top.pack(fill="x")
         ttk.Label(top, text="Label:").pack(side="left")
-        default_label = self.store.next_label() if on_submit is None else "compare.json"
+        default_label = self.store.next_label()
         label_var = tk.StringVar(value=default_label)
         ttk.Entry(top, textvariable=label_var, width=32).pack(side="left", padx=(6, 12))
         jsonl_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(top, text="JSONL (one object per line)", variable=jsonl_var).pack(side="left")
-        save_var = tk.BooleanVar(value=on_submit is None)
-        if on_submit is None:
-            ttk.Checkbutton(top, text="Save to SQLite", variable=save_var).pack(side="right")
+        save_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(top, text="Save to SQLite", variable=save_var).pack(side="right")
 
         text_box = tk.Text(win, wrap="none", undo=True)
         text_box.pack(fill="both", expand=True, padx=8, pady=4)
@@ -252,17 +277,14 @@ class JsonViewer(tk.Tk):
             except DocumentLoadError as e:
                 messagebox.showerror(e.title, str(e), parent=win)
                 return
-            if on_submit is not None:
-                on_submit(doc)
-            else:
-                if save_var.get():
-                    try:
-                        self.store.save(label, raw, is_jsonl=is_jsonl)
-                        self._refresh_saved()
-                    except (sqlite3.Error, ValueError, OSError) as e:
-                        messagebox.showerror("SQLite save failed", str(e), parent=win)
-                self._apply_document(doc)
-                self.tabs.select(0)
+            if save_var.get():
+                try:
+                    self.store.save(label, raw, is_jsonl=is_jsonl)
+                    self._refresh_saved()
+                except (sqlite3.Error, ValueError, OSError) as e:
+                    messagebox.showerror("SQLite save failed", str(e), parent=win)
+            self._apply_document(doc)
+            self.tabs.select(0)
             win.destroy()
 
         ttk.Button(btns, text="Cancel", command=win.destroy).pack(side="right", padx=(6, 0))
@@ -362,45 +384,73 @@ class JsonViewer(tk.Tk):
         self.tree.focus(target)
         self._on_select()
 
-    def _run_diff(self, other_doc):
-        if not self.doc.is_loaded:
-            messagebox.showinfo("Nothing loaded", "Open or paste a JSON document first.")
-            return
+    def _render_diffs(self, label_a, label_b, diffs, truncated):
         self.diff_tree.delete(*self.diff_tree.get_children())
-        diffs, truncated = diff_json(self.doc.data, other_doc.data, max_diffs=DEFAULT_MAX_DIFFS)
         for status, path, old_val, new_val in diffs:
             self.diff_tree.insert("", "end", values=(status, path, old_val, new_val), tags=(status,))
         if diffs:
             suffix = f" (truncated at {DEFAULT_MAX_DIFFS:,})" if truncated else ""
             self.diff_summary.config(
-                text=f"Comparing {self.doc.name} vs {other_doc.name} — {len(diffs):,} difference(s){suffix}"
+                text=f"Comparing {label_a} vs {label_b} — {len(diffs):,} difference(s){suffix}"
             )
         else:
-            self.diff_summary.config(text=f"No differences between {self.doc.name} and {other_doc.name}.")
+            self.diff_summary.config(text=f"No differences between {label_a} and {label_b}.")
         self.tabs.select(1)
 
-    def _diff_with_file(self):
-        if not self.doc.is_loaded:
-            messagebox.showinfo("Nothing loaded", "Open or paste a JSON document first.")
+    def _diff_saved_pair(self):
+        key_a = self.diff_saved_a.get()
+        key_b = self.diff_saved_b.get()
+        id_a = self._saved_map.get(key_a)
+        id_b = self._saved_map.get(key_b)
+        if id_a is None or id_b is None:
+            messagebox.showinfo("Select saved items", "Select both Left and Right saved items to compare.")
             return
-        path = filedialog.askopenfilename(
-            title="Select JSON file to compare",
-            filetypes=[("JSON files", "*.json *.jsonl *.geojson"), ("All files", "*.*")],
-        )
-        if not path:
+        row_a = self.store.get(id_a)
+        row_b = self.store.get(id_b)
+        if not row_a or not row_b:
+            messagebox.showerror("Not found", "One of the selected saved items no longer exists.")
+            self._refresh_saved()
             return
         try:
-            other = JsonDocument.from_file(path)
+            doc_a = JsonDocument.from_text(row_a["content"], label=row_a["label"], is_jsonl=bool(row_a["is_jsonl"]))
+            doc_b = JsonDocument.from_text(row_b["content"], label=row_b["label"], is_jsonl=bool(row_b["is_jsonl"]))
         except DocumentLoadError as e:
             messagebox.showerror(e.title, str(e))
             return
-        self._run_diff(other)
+        diffs, truncated = diff_json(doc_a.data, doc_b.data, max_diffs=DEFAULT_MAX_DIFFS)
+        self._render_diffs(doc_a.name, doc_b.name, diffs, truncated)
 
-    def _diff_with_paste(self):
-        if not self.doc.is_loaded:
-            messagebox.showinfo("Nothing loaded", "Open or paste a JSON document first.")
+    def _pick_txt(self, target_var):
+        path = filedialog.askopenfilename(
+            title="Select .txt file",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
+        )
+        if path:
+            target_var.set(path)
+
+    def _read_txt_safe(self, path):
+        name = os.path.basename(path)
+        size = os.path.getsize(path)
+        if size > MAX_FILE_BYTES:
+            limit_mb = MAX_FILE_BYTES / (1024 * 1024)
+            raise ValueError(f"{name} exceeds the {limit_mb:.0f} MB safety limit.")
+        with open(path, "r", encoding="utf-8-sig") as f:
+            return f.read(), name
+
+    def _diff_txt_pair(self):
+        path_a = self.diff_txt_a.get().strip()
+        path_b = self.diff_txt_b.get().strip()
+        if not path_a or not path_b:
+            messagebox.showinfo("Select .txt files", "Select both File A and File B to compare.")
             return
-        self.open_paste_dialog(on_submit=self._run_diff, title="Paste JSON to Compare")
+        try:
+            text_a, name_a = self._read_txt_safe(path_a)
+            text_b, name_b = self._read_txt_safe(path_b)
+        except (ValueError, UnicodeDecodeError, OSError) as e:
+            messagebox.showerror("Cannot read .txt file", str(e))
+            return
+        diffs, truncated = diff_text_lines(text_a, text_b, name_a, name_b, max_diffs=DEFAULT_MAX_DIFFS)
+        self._render_diffs(name_a, name_b, diffs, truncated)
 
     def _selected_saved_id(self):
         sel = self.saved_tree.selection()
@@ -408,27 +458,24 @@ class JsonViewer(tk.Tk):
             return None
         return int(self.saved_tree.item(sel[0], "values")[0])
 
-    def _diff_with_saved(self):
-        item_id = self._selected_saved_id()
-        if item_id is None:
-            messagebox.showinfo("No selection", "Select an item in the Saved (SQLite) tab first.")
-            return
-        row = self.store.get(item_id)
-        if not row:
-            return
-        try:
-            other = JsonDocument.from_text(row["content"], label=row["label"], is_jsonl=bool(row["is_jsonl"]))
-        except DocumentLoadError as e:
-            messagebox.showerror(e.title, str(e))
-            return
-        self._run_diff(other)
-
     def _refresh_saved(self):
         self.saved_tree.delete(*self.saved_tree.get_children())
+        self._saved_map.clear()
+        choices = []
         for row in self.store.list_items():
             fmt = "JSONL" if row["is_jsonl"] else "JSON"
             size = f"{row['size_bytes'] / 1024:,.1f} KB"
             self.saved_tree.insert("", "end", values=(row["id"], row["label"], fmt, size, row["created_at"]))
+            display = f"#{row['id']} — {row['label']} ({fmt})"
+            self._saved_map[display] = row["id"]
+            choices.append(display)
+
+        self.diff_saved_a_cb["values"] = choices
+        self.diff_saved_b_cb["values"] = choices
+        if self.diff_saved_a.get() not in self._saved_map:
+            self.diff_saved_a.set(choices[0] if choices else "")
+        if self.diff_saved_b.get() not in self._saved_map:
+            self.diff_saved_b.set(choices[1] if len(choices) > 1 else (choices[0] if choices else ""))
 
     def _open_saved(self):
         item_id = self._selected_saved_id()
@@ -603,7 +650,7 @@ class JsonViewer(tk.Tk):
         if not sel:
             return
         status, path, old_val, new_val = self.diff_tree.item(sel[0], "values")
-        text = f"[{status}] {path}\n  current:  {old_val}\n  compared: {new_val}"
+        text = f"[{status}] {path}\n  left:  {old_val}\n  right: {new_val}"
         try:
             self.clipboard_clear()
             self.clipboard_append(text)
