@@ -37,7 +37,7 @@ class JsonViewer(tk.Tk):
             self.load(path)
 
     def _build_ui(self):
-        bar = ttk.Frame(self, padding=(8, 6))
+        bar = ttk.Frame(self, padding=(12, 8))
         bar.pack(fill="x")
         ttk.Button(bar, text="Open JSON…", command=self.open_file).pack(side="left")
         ttk.Button(bar, text="Paste JSON", command=self.open_paste_dialog).pack(side="left", padx=(6, 0))
@@ -54,7 +54,7 @@ class JsonViewer(tk.Tk):
         self.status.pack(side="bottom", fill="x")
 
         self.tabs = ttk.Notebook(self)
-        self.tabs.pack(fill="both", expand=True)
+        self.tabs.pack(fill="both", expand=True, padx=12, pady=(0, 8))
 
         self._build_tree_tab()
         self._build_diff_tab()
@@ -67,7 +67,7 @@ class JsonViewer(tk.Tk):
         pane = ttk.PanedWindow(self.tabs, orient="vertical")
         self.tabs.add(pane, text="Tree Viewer")
 
-        wrap = ttk.Frame(pane)
+        wrap = ttk.Frame(pane, padding=(8, 6, 8, 2))
         self.tree = ttk.Treeview(wrap, columns=("value", "type"), show="tree headings", selectmode="browse")
         for col, text, width in (("#0", "Key", 260), ("value", "Value", 640), ("type", "Type", 90)):
             self.tree.heading(col, text=text)
