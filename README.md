@@ -30,6 +30,7 @@ Three tabs:
 - **Expand all / Collapse all** — toggle every branch
 - **Search** — filter by key or value; Enter applies, **Clear** resets
 - **Ctrl+C** — copy the selected node (`key: value`) to the clipboard
+- **Readable View** — a pane below the tree shows the selected node pretty-printed (preferring `code`/`content`/`body`/`message`/`text` keys); **Copy value only** copies its value without the key
 
 **Diff** — compare two documents node by node.
 - **Paste JSON…** — use a pasted document as the left side
@@ -38,6 +39,7 @@ Three tabs:
 
 **Saved** — documents saved to the SQLite database.
 - **Open selected / Compare with current / Delete selected / Refresh**
+- **Purge all data** — delete every saved document and shrink the database file
 
 Saved documents are stored in `~/.jreader/history.db` (table `pasted_json`): up to 200 items, 5 MB each.
 
