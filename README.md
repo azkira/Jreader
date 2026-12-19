@@ -32,9 +32,9 @@ Three tabs:
 - **Ctrl+C** — copy the selected node (`key: value`) to the clipboard
 - **Readable View** — a pane below the tree shows the selected node pretty-printed (preferring `code`/`content`/`body`/`message`/`text` keys); **Copy value only** copies its value without the key
 
-**Diff** — compare two documents node by node.
-- **Paste JSON…** — use a pasted document as the left side
-- **Selected saved item** — use a saved document from the Saved tab as the left side
+**Diff** — two comparison modes:
+- **Compare Saved Data** — pick any two saved documents from the dropdowns (Left/Right) and compare them node by node
+- **Compare Between .txt Files** — pick two `.txt` files for a line-level diff (via `difflib`)
 - **Ctrl+C** — copy the selected diff row
 
 **Saved** — documents saved to the SQLite database.
