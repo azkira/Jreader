@@ -42,6 +42,22 @@ def _format_key_path(parent_path, key):
     return f"{parent_path}[{json.dumps(key_str, ensure_ascii=False)}]"
 
 
+def _same_type(a, b):
+    # CSV request rows are a dict subclass; compare them like any other object.
+    if isinstance(a, dict) and isinstance(b, dict):
+        return True
+    return type(a) is type(b)
+
+
+def _split_lines(text):
+    # Split on "\n" only, like editors number lines: str.splitlines() also breaks on
+    # \f, \v, U+2028 etc., which would shift every line number after them.
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
+
+
 def diff_json(left, right, max_diffs=DEFAULT_MAX_DIFFS):
     diffs = []
     truncated = False
@@ -54,7 +70,7 @@ def diff_json(left, right, max_diffs=DEFAULT_MAX_DIFFS):
         if depth > MAX_DEPTH:
             diffs.append(("changed", path, "<max depth>", "<max depth>"))
             return
-        if type(a) is not type(b):
+        if not _same_type(a, b):
             diffs.append(
                 ("type_changed", path, f"{_type_name(a)}: {_fmt_val(a)}", f"{_type_name(b)}: {_fmt_val(b)}")
             )
@@ -93,8 +109,8 @@ def diff_json(left, right, max_diffs=DEFAULT_MAX_DIFFS):
 
 
 def diff_text_lines(left_text, right_text, left_name="File A", right_name="File B", max_diffs=DEFAULT_MAX_DIFFS):
-    left_lines = left_text.splitlines()
-    right_lines = right_text.splitlines()
+    left_lines = _split_lines(left_text)
+    right_lines = _split_lines(right_text)
     matcher = difflib.SequenceMatcher(None, left_lines, right_lines)
     diffs = []
     truncated = False

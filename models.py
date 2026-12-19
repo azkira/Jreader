@@ -30,16 +30,32 @@ def _is_saver_logger_csv(text):
     )
 
 
+class _CsvRow(dict):
+    """A request row parsed from a SAVER_LOGGER CSV.
+
+    Marking rows with their own type (instead of guessing from key names) keeps
+    ordinary JSON objects that happen to have "URL" or "Request Method" keys
+    from being shown as CSV requests.
+    """
+
+    __slots__ = ()
+
+
 def _format_burp_request(row):
     """Build a Burp Suite-style HTTP request preview from a SAVER_LOGGER CSV row."""
     method = row.get("Request Method", "GET")
     url = row.get("URL", "/")
     host = row.get("Host", "")
-    parts = urlsplit(url)
-    path = parts.path or "/"
-    if parts.query:
-        path = f"{path}?{parts.query}"
-    host_header = host or parts.netloc
+    try:
+        parts = urlsplit(url)
+        path = parts.path or "/"
+        if parts.query:
+            path = f"{path}?{parts.query}"
+        netloc = parts.netloc
+    except ValueError:
+        # Malformed URL (e.g. an unbalanced IPv6 bracket): show it as-is.
+        path, netloc = url or "/", ""
+    host_header = host or netloc
 
     lines = [
         f"{method} {path} HTTP/1.1",
@@ -63,31 +79,55 @@ def _format_burp_request(row):
     return "\n".join(lines)
 
 
+def _add_metadata(metadata, comment_line):
+    content = comment_line.strip().lstrip("#").strip()
+    if ":" in content and not content.startswith("---"):
+        k, v = content.split(":", 1)
+        metadata[k.strip()] = v.strip()
+
+
 def _parse_saver_logger_csv(text, label="<pasted>"):
     metadata = {}
-    csv_lines = []
-    for line in text.splitlines():
+    buf = io.StringIO(text, newline="")
+
+    # Leading '#' comment lines hold metadata; the first other non-blank line is the header.
+    # Everything from the header on goes to the CSV reader untouched, so blank lines and
+    # '#' lines inside quoted multi-line fields stay part of the field.
+    prelude_lines = 0
+    while True:
+        pos = buf.tell()
+        line = buf.readline()
+        if not line:
+            break
         stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("#"):
-            content = stripped.lstrip("#").strip()
-            if ":" in content and not content.startswith("---"):
-                k, v = content.split(":", 1)
-                metadata[k.strip()] = v.strip()
-            continue
-        csv_lines.append(line)
+        if stripped and not stripped.startswith("#"):
+            buf.seek(pos)
+            break
+        if stripped:
+            _add_metadata(metadata, stripped)
+        prelude_lines += 1
 
-    if not csv_lines:
-        raise DocumentLoadError(f"{label}\n\nNo CSV rows found.", title="Invalid CSV")
-
-    reader = csv.DictReader(io.StringIO("\n".join(csv_lines)))
+    reader = csv.reader(buf)
     rows = []
-    for row in reader:
-        # Clean None keys/values if a row is malformed
-        clean = {k: (v if v is not None else "") for k, v in row.items() if k is not None}
-        clean["_burp_request"] = _format_burp_request(clean)
-        rows.append(clean)
+    try:
+        header = next(reader, None)
+        if header is None:
+            raise DocumentLoadError(f"{label}\n\nNo CSV rows found.", title="Invalid CSV")
+        for fields in reader:
+            if not any(f.strip() for f in fields):
+                continue
+            if fields[0].lstrip().startswith("#"):
+                # A comment line between or after the rows.
+                _add_metadata(metadata, ",".join(fields))
+                continue
+            # Missing trailing fields become "", extra fields are dropped.
+            fields += [""] * (len(header) - len(fields))
+            rows.append(_CsvRow(zip(header, fields)))
+    except csv.Error as e:
+        lineno = prelude_lines + reader.line_num
+        raise DocumentLoadError(
+            f"{label}\n\nCSV line {lineno}: {e}", title="Invalid CSV", lineno=lineno
+        ) from None
 
     return {
         "format": "SAVER_LOGGER",
@@ -139,17 +179,18 @@ class JsonNode:
 
     @property
     def raw_text(self):
-        if isinstance(self.value, dict) and "_burp_request" in self.value:
-            return self.value["_burp_request"]
+        if isinstance(self.value, _CsvRow):
+            return _format_burp_request(self.value)
         if self.is_container:
             return json.dumps(self.value, indent=2, ensure_ascii=False, allow_nan=False)
         return self._leaf_text
 
     @property
     def display_value(self):
-        if isinstance(self.value, dict) and "URL" in self.value and "Request Method" in self.value:
+        if isinstance(self.value, _CsvRow) and "URL" in self.value and "Request Method" in self.value:
             status = self.value.get("Status Code", "")
-            return f"[{status}] {self.value['Request Method']} {self.value['URL']}"
+            disp = _sanitize_display(f"[{status}] {self.value['Request Method']} {self.value['URL']}")
+            return disp if len(disp) <= 500 else disp[:500] + "…"
         if isinstance(self.value, dict):
             return f"{len(self.value)} keys"
         if isinstance(self.value, list):
@@ -159,7 +200,7 @@ class JsonNode:
 
     def children(self):
         if isinstance(self.value, dict):
-            return [JsonNode(str(k), v) for k, v in self.value.items() if k != "_burp_request"]
+            return [JsonNode(str(k), v) for k, v in self.value.items()]
         if isinstance(self.value, list):
             return [JsonNode(f"[{i}]", v) for i, v in enumerate(self.value)]
         return []
@@ -203,14 +244,12 @@ class JsonDocument:
                 title="Payload too large",
             )
 
-        if not is_jsonl and _is_saver_logger_csv(text):
-            data = _parse_saver_logger_csv(text, label=label)
-            return cls(data, label, size_bytes=byte_len, is_file=is_file)
-
         try:
             if is_jsonl:
                 data = []
-                for lineno, line in enumerate(text.splitlines(), 1):
+                # Split on "\n" only: str.splitlines() also breaks on U+2028, U+0085, \f etc.,
+                # which are legal inside JSON strings.
+                for lineno, line in enumerate(text.split("\n"), 1):
                     stripped = line.strip()
                     if not stripped:
                         continue
@@ -232,7 +271,14 @@ class JsonDocument:
                             lineno=lineno,
                         ) from None
             else:
-                data = json.loads(text, parse_constant=_reject_nonstandard_constant)
+                # JSON first: only text that is not valid JSON is considered as SAVER_LOGGER
+                # CSV, so a JSON value that merely mentions "SAVER_LOGGER" stays JSON.
+                try:
+                    data = json.loads(text, parse_constant=_reject_nonstandard_constant)
+                except ValueError:
+                    if not _is_saver_logger_csv(text):
+                        raise
+                    data = _parse_saver_logger_csv(text, label=label)
         except DocumentLoadError:
             raise
         except RecursionError:
